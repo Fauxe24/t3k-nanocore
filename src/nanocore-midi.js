@@ -1,4 +1,4 @@
-// Livtra NanoCore WebMIDI SysEx (NC70 / NC71) protocol client.
+// Livtra NanoCore WebMIDI & Web Bluetooth (BLE-MIDI) SysEx (NC70 / NC71) client.
 //
 // Protocol verified from re-nanocore firmware disassembly:
 //   Request : F0 7D 4E 43 70 PACK7(inner) F7
@@ -18,13 +18,19 @@ import { crc32 } from './crc32.js';
 
 export const AMP_SLOT_COUNT = 30;
 export const IR_SLOT_COUNT = 30;
-const CHUNK_SIZE = 200; // Safe inside 768-byte SysEx inner buffer
-const DEFAULT_TIMEOUT_MS = 4000;
+
+const CHUNK_SIZE_USB = 200;
+const CHUNK_SIZE_BLE = 128;
+const DEFAULT_TIMEOUT_USB_MS = 4000;
+const DEFAULT_TIMEOUT_BLE_MS = 8000;
+
+// Standard BLE-MIDI 1.0 GATT UUIDs
+const BLE_MIDI_SERVICE = '03b80e5a-ede8-4b33-a751-6ce34ec4c700';
+const BLE_MIDI_CHAR = '7772e5db-3868-4112-a1a9-f2669d106bf3';
+const BLE_PACKET_MAX = 20; // Safe universal ATT payload size
 
 /**
  * 7-bit SysEx PACK matching NanoCore FUN_ram_40013aa2.
- * Groups of up to 7 bytes -> [msbBitmap, b0&0x7f, b1&0x7f, ...].
- * Bit j of msbBitmap is the MSB (bit 7) of byte j in the group.
  */
 export function pack7(src) {
   const out = [];
@@ -32,7 +38,7 @@ export function pack7(src) {
     let bitmap = 0;
     const end = Math.min(i + 7, src.length);
     const groupStart = out.length;
-    out.push(0); // placeholder for bitmap
+    out.push(0);
     for (let j = 0; i + j < end; j++) {
       const b = src[i + j];
       if (b & 0x80) bitmap |= (1 << j);
@@ -88,7 +94,6 @@ function parseSlotInfo(payload) {
   const active = payload[2] !== 0;
   const size = view.getUint32(3, true);
   const checksum = view.getUint32(7, true);
-  // Bytes 14..29 are 16-byte null-padded name
   let nameEnd = 14;
   while (nameEnd < 30 && payload[nameEnd] !== 0) nameEnd++;
   const name = new TextDecoder().decode(payload.subarray(14, nameEnd)).trim();
@@ -102,6 +107,75 @@ function parseSlotInfo(payload) {
   };
 }
 
+/**
+ * Split a complete SysEx frame [0xF0, ..., 0xF7] into BLE-MIDI 1.0 packets.
+ */
+function encodeBleMidiSysexPackets(frame) {
+  const ts = Math.floor(performance.now()) & 0x1fff;
+  const hdr = 0x80 | ((ts >> 7) & 0x3f);
+  const tlo = 0x80 | (ts & 0x7f);
+
+  // Body bytes between F0 and F7
+  const body = frame.subarray(1, frame.length - 1);
+  const packets = [];
+
+  // Single-packet fast path: [hdr, tlo, 0xF0, ...body, tlo, 0xF7]
+  if (body.length + 5 <= BLE_PACKET_MAX) {
+    const pkt = new Uint8Array(body.length + 5);
+    pkt[0] = hdr;
+    pkt[1] = tlo;
+    pkt[2] = 0xf0;
+    pkt.set(body, 3);
+    pkt[3 + body.length] = tlo;
+    pkt[4 + body.length] = 0xf7;
+    packets.push(pkt);
+    return packets;
+  }
+
+  // First packet: [hdr, tlo, 0xF0, ...up to 17 body bytes]
+  let pos = 0;
+  const firstLen = Math.min(body.length, BLE_PACKET_MAX - 3);
+  const first = new Uint8Array(3 + firstLen);
+  first[0] = hdr;
+  first[1] = tlo;
+  first[2] = 0xf0;
+  first.set(body.subarray(0, firstLen), 3);
+  packets.push(first);
+  pos += firstLen;
+
+  // Middle & final packets
+  while (pos < body.length) {
+    const remaining = body.length - pos;
+    // Final packet needs room for [hdr, ...remaining, tlo, 0xF7] -> remaining + 3 <= BLE_PACKET_MAX
+    if (remaining + 3 <= BLE_PACKET_MAX) {
+      const last = new Uint8Array(remaining + 3);
+      last[0] = hdr;
+      last.set(body.subarray(pos), 1);
+      last[1 + remaining] = tlo;
+      last[2 + remaining] = 0xf7;
+      packets.push(last);
+      pos = body.length;
+    } else {
+      const chunkLen = Math.min(remaining, BLE_PACKET_MAX - 1);
+      const mid = new Uint8Array(1 + chunkLen);
+      mid[0] = hdr;
+      mid.set(body.subarray(pos, pos + chunkLen), 1);
+      packets.push(mid);
+      pos += chunkLen;
+    }
+  }
+
+  // Edge case: body finished cleanly on a packet boundary, still need [hdr, tlo, 0xF7]
+  const lastPkt = packets[packets.length - 1];
+  if (lastPkt[lastPkt.length - 1] !== 0xf7) {
+    packets.push(new Uint8Array([hdr, tlo, 0xf7]));
+  }
+
+  return packets;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 const STATUS_NAMES = {
   0: 'OK',
   1: 'Invalid parameter / length',
@@ -113,32 +187,64 @@ const STATUS_NAMES = {
 
 export class NanoCoreMidi {
   constructor(onLog = () => {}) {
+    this.transport = null; // 'usb' | 'ble' | null
+
+    // WebMIDI state
     this.midiAccess = null;
     this.input = null;
     this.output = null;
+
+    // Web Bluetooth (BLE-MIDI) state
+    this.bleDevice = null;
+    this.bleServer = null;
+    this.bleChar = null;
+    this.bleSysexBuf = [];
+    this.bleInSysex = false;
+    this.bleWriteQueue = Promise.resolve();
+
     this.seq = 1;
     this.pending = new Map(); // seq -> { resolve, reject, timer, opcode }
     this.onLog = onLog;
     this.onDisconnect = () => {};
-    this._boundOnMessage = (e) => this._handleMidiMessage(e);
+
+    this._boundOnUsbMessage = (e) => this._handleSysexFrame(e.data);
+    this._boundOnBleNotify = (e) => this._handleBleNotification(e.target.value);
+    this._boundOnBleDisconnect = () => {
+      this.onLog('NanoCore Bluetooth disconnected.');
+      this.disconnect();
+      this.onDisconnect();
+    };
   }
 
   get isConnected() {
-    return Boolean(this.input && this.output && this.output.state === 'connected');
+    if (this.transport === 'usb') {
+      return Boolean(this.input && this.output && this.output.state === 'connected');
+    }
+    if (this.transport === 'ble') {
+      return Boolean(this.bleDevice?.gatt?.connected && this.bleChar);
+    }
+    return false;
+  }
+
+  get transportLabel() {
+    return this.transport === 'ble' ? 'BLE' : (this.transport === 'usb' ? 'USB' : '');
   }
 
   get deviceName() {
+    if (this.transport === 'ble') return this.bleDevice?.name || 'NanoCore BLE';
     return this.output?.name || this.input?.name || '';
   }
 
-  async connect() {
+  // ─── Connect over USB (WebMIDI) ───────────────────────────────────────────
+
+  async connectUsb() {
     if (!navigator.requestMIDIAccess) {
-      throw new Error('WebMIDI is not supported in this browser. Please use desktop Chrome or Edge.');
+      throw new Error('WebMIDI is not supported in this browser. Use desktop Chrome/Edge or Android Chrome.');
     }
     this.midiAccess = await navigator.requestMIDIAccess({ sysex: true });
     this.midiAccess.onstatechange = () => {
-      if (this.output && this.output.state !== 'connected') {
-        this.onLog('NanoCore disconnected.');
+      if (this.transport === 'usb' && this.output && this.output.state !== 'connected') {
+        this.onLog('NanoCore USB disconnected.');
         this.disconnect();
         this.onDisconnect();
       }
@@ -146,7 +252,6 @@ export class NanoCoreMidi {
 
     const inputs = [...this.midiAccess.inputs.values()];
     const outputs = [...this.midiAccess.outputs.values()];
-
     const matchPort = (p) => /nanocore|livtra/i.test(p.name || '');
     const inp = inputs.find(matchPort);
     const out = outputs.find(matchPort);
@@ -154,23 +259,99 @@ export class NanoCoreMidi {
     if (!inp || !out) {
       const seen = outputs.map((p) => p.name).join(', ') || 'none';
       throw new Error(
-        `NanoCore MIDI port not found (detected outputs: ${seen}). Connect via USB-C and close ToneCommand.`
+        `NanoCore USB MIDI not found (detected: ${seen}). Plug in USB-C and close ToneCommand.`
       );
     }
 
     this.disconnect();
     this.input = inp;
     this.output = out;
+    this.transport = 'usb';
     await this.input.open();
     await this.output.open();
-    this.input.addEventListener('midimessage', this._boundOnMessage);
-    this.onLog(`Connected to ${this.output.name}`);
+    this.input.addEventListener('midimessage', this._boundOnUsbMessage);
+    this.onLog(`Connected via USB MIDI: ${this.output.name}`);
     return this.output.name;
+  }
+
+  // Backwards-compatible alias
+  connect() {
+    return this.connectUsb();
+  }
+
+  // ─── Connect over Bluetooth (Web Bluetooth BLE-MIDI) ──────────────────────
+
+  async connectBle() {
+    if (!navigator.bluetooth) {
+      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+      throw new Error(
+        isIOS
+          ? 'iOS Safari does not support Web Bluetooth. Open this page in the free "Bluefy" browser app from the App Store to connect via Bluetooth.'
+          : 'Web Bluetooth is not supported in this browser. Use Chrome or Edge on desktop or Android.'
+      );
+    }
+
+    this.onLog('Scanning for NanoCore over Bluetooth (BLE-MIDI)...');
+    const device = await navigator.bluetooth.requestDevice({
+      filters: [
+        { services: [BLE_MIDI_SERVICE] },
+        { namePrefix: 'NanoCore' },
+        { namePrefix: 'Nanocore' },
+        { namePrefix: 'NANOCORE' },
+        { namePrefix: 'Livtra' },
+      ],
+      optionalServices: [BLE_MIDI_SERVICE],
+    });
+
+    this.disconnect();
+    this.bleDevice = device;
+    device.addEventListener('gattserverdisconnected', this._boundOnBleDisconnect);
+
+    this.onLog(`Connecting GATT to ${device.name || 'device'}...`);
+    const server = await device.gatt.connect();
+    this.bleServer = server;
+
+    let service;
+    try {
+      service = await server.getPrimaryService(BLE_MIDI_SERVICE);
+    } catch {
+      const services = await server.getPrimaryServices().catch(() => []);
+      const uuids = services.map((s) => s.uuid).join(', ') || 'none exposed';
+      this.disconnect();
+      throw new Error(
+        `Standard BLE-MIDI service not found on ${device.name || 'device'} (services: ${uuids}). Make sure Bluetooth is enabled in NanoCore Settings.`
+      );
+    }
+
+    const characteristic = await service.getCharacteristic(BLE_MIDI_CHAR);
+    this.bleChar = characteristic;
+    this.bleSysexBuf = [];
+    this.bleInSysex = false;
+    this.transport = 'ble';
+
+    characteristic.addEventListener('characteristicvaluechanged', this._boundOnBleNotify);
+    await characteristic.startNotifications();
+    this.onLog(`Connected via Bluetooth BLE-MIDI: ${device.name || 'NanoCore'}`);
+    return device.name || 'NanoCore BLE';
   }
 
   disconnect() {
     if (this.input) {
-      this.input.removeEventListener('midimessage', this._boundOnMessage);
+      this.input.removeEventListener('midimessage', this._boundOnUsbMessage);
+    }
+    if (this.bleChar) {
+      try {
+        this.bleChar.removeEventListener('characteristicvaluechanged', this._boundOnBleNotify);
+        this.bleChar.stopNotifications().catch(() => {});
+      } catch {
+        // ignore
+      }
+    }
+    if (this.bleDevice) {
+      this.bleDevice.removeEventListener('gattserverdisconnected', this._boundOnBleDisconnect);
+      if (this.bleDevice.gatt?.connected) {
+        try { this.bleDevice.gatt.disconnect(); } catch { /* ignore */ }
+      }
     }
     for (const [, entry] of this.pending) {
       clearTimeout(entry.timer);
@@ -179,10 +360,44 @@ export class NanoCoreMidi {
     this.pending.clear();
     this.input = null;
     this.output = null;
+    this.bleDevice = null;
+    this.bleServer = null;
+    this.bleChar = null;
+    this.bleSysexBuf = [];
+    this.bleInSysex = false;
+    this.transport = null;
   }
 
-  _handleMidiMessage(event) {
-    const data = event.data;
+  // ─── Incoming Frame Handling ──────────────────────────────────────────────
+
+  _handleBleNotification(dataView) {
+    if (!dataView || dataView.byteLength < 2) return;
+    // Byte 0 is always BLE-MIDI header byte; parse from byte 1 onward
+    for (let i = 1; i < dataView.byteLength; i++) {
+      const b = dataView.getUint8(i);
+      if (b === 0xf0) {
+        this.bleSysexBuf = [0xf0];
+        this.bleInSysex = true;
+      } else if (this.bleInSysex) {
+        if (b === 0xf7) {
+          this.bleSysexBuf.push(0xf7);
+          const frame = new Uint8Array(this.bleSysexBuf);
+          this.bleSysexBuf = [];
+          this.bleInSysex = false;
+          this._handleSysexFrame(frame);
+        } else if (b < 0x80) {
+          this.bleSysexBuf.push(b);
+          if (this.bleSysexBuf.length > 4096) {
+            this.bleSysexBuf = [];
+            this.bleInSysex = false;
+          }
+        }
+        // Bytes >= 0x80 inside SysEx (timestamps before F7 or realtime) are skipped
+      }
+    }
+  }
+
+  _handleSysexFrame(data) {
     if (!data || data.length < 7) return;
     // Expect F0 7D 4E 43 71 ... F7
     if (
@@ -201,8 +416,7 @@ export class NanoCoreMidi {
     if (inner.length < 8) return;
 
     const view = new DataView(inner.buffer, inner.byteOffset, inner.byteLength);
-    const version = inner[0];
-    if (version !== 2) return;
+    if (inner[0] !== 2) return;
 
     const seq = view.getUint16(1, true);
     const opcode = view.getUint16(3, true);
@@ -218,20 +432,51 @@ export class NanoCoreMidi {
     }
   }
 
+  // ─── Outgoing Transport Write ─────────────────────────────────────────────
+
+  async _sendRawSysex(frame) {
+    if (this.transport === 'usb') {
+      this.output.send(frame);
+      return;
+    }
+    if (this.transport === 'ble') {
+      const packets = encodeBleMidiSysexPackets(frame);
+      const char = this.bleChar;
+      const useWithoutResponse = Boolean(char.properties?.writeWithoutResponse && char.writeValueWithoutResponse);
+      // Serialize BLE GATT writes so packets never interleave
+      this.bleWriteQueue = this.bleWriteQueue.then(async () => {
+        for (const pkt of packets) {
+          if (!this.isConnected) throw new Error('Bluetooth disconnected');
+          if (useWithoutResponse) {
+            await char.writeValueWithoutResponse(pkt);
+            await sleep(8); // Gentle pacing for UART5 bridge
+          } else {
+            await char.writeValue(pkt);
+          }
+        }
+      });
+      await this.bleWriteQueue;
+      return;
+    }
+    throw new Error('NanoCore is not connected.');
+  }
+
   /**
    * Send an NC70 request and await its matching NC71 response.
    */
-  sendCommand(opcode, payload = new Uint8Array(0), timeoutMs = DEFAULT_TIMEOUT_MS) {
+  sendCommand(opcode, payload = new Uint8Array(0), timeoutMs) {
     if (!this.isConnected) {
       return Promise.reject(new Error('NanoCore is not connected.'));
     }
+    const effectiveTimeout = timeoutMs ?? (this.transport === 'ble' ? DEFAULT_TIMEOUT_BLE_MS : DEFAULT_TIMEOUT_USB_MS);
+
     const seq = this.seq;
     this.seq = (this.seq + 1) & 0xffff;
     if (this.seq === 0) this.seq = 1;
 
     const inner = new Uint8Array(7 + payload.length);
     const view = new DataView(inner.buffer);
-    inner[0] = 2; // protocol version 2
+    inner[0] = 2;
     view.setUint16(1, seq, true);
     view.setUint16(3, opcode, true);
     view.setUint16(5, payload.length, true);
@@ -251,15 +496,18 @@ export class NanoCoreMidi {
       const timer = setTimeout(() => {
         this.pending.delete(seq);
         reject(new Error(`Timeout waiting for reply to opcode 0x${opcode.toString(16)}`));
-      }, timeoutMs);
+      }, effectiveTimeout);
       this.pending.set(seq, { resolve, reject, timer, opcode });
-      this.output.send(frame);
+      this._sendRawSysex(frame).catch((err) => {
+        clearTimeout(timer);
+        this.pending.delete(seq);
+        reject(err);
+      });
     });
   }
 
   async checkReady() {
     const res = await this.sendCommand(0x46, new Uint8Array([0xff]));
-    // Status 3 = ready, status 6 = busy/not ready
     return res.status === 3 || res.status === 0;
   }
 
@@ -325,23 +573,20 @@ export class NanoCoreMidi {
     return clean;
   }
 
-  /**
-   * Internal streaming upload used for both AMP (base 0x30) and IR (base 0x50).
-   */
   async _uploadStream(baseOp, slot, bytes, name, label, onProgress) {
     const totalSize = bytes.length;
     const totalCrc = crc32(bytes);
+    const chunkSize = this.transport === 'ble' ? CHUNK_SIZE_BLE : CHUNK_SIZE_USB;
     const opBegin = baseOp + 1;
     const opData = baseOp + 2;
     const opCommit = baseOp + 3;
     const opAbort = baseOp + 4;
 
     this.onLog(
-      `Uploading ${label} to slot ${slot + 1} (${totalSize} B, CRC 0x${totalCrc.toString(16).padStart(8, '0')})...`
+      `Uploading ${label} via ${this.transportLabel} to slot ${slot + 1} (${totalSize} B, CRC 0x${totalCrc.toString(16).padStart(8, '0')})...`
     );
 
-    // 1. BEGIN
-    const beginRes = await this.sendCommand(opBegin, u32le(slotSizeWord(slot, totalSize)), 6000);
+    const beginRes = await this.sendCommand(opBegin, u32le(slotSizeWord(slot, totalSize)), 8000);
     if (beginRes.status !== 0) {
       throw new Error(
         `${label} upload BEGIN failed: ${STATUS_NAMES[beginRes.status] || `status ${beginRes.status}`}`
@@ -349,15 +594,14 @@ export class NanoCoreMidi {
     }
 
     try {
-      // 2. DATA chunks
       let offset = 0;
       while (offset < totalSize) {
-        const len = Math.min(CHUNK_SIZE, totalSize - offset);
+        const len = Math.min(chunkSize, totalSize - offset);
         const packet = new Uint8Array(4 + len);
         new DataView(packet.buffer).setUint32(0, slotSizeWord(slot, offset), true);
         packet.set(bytes.subarray(offset, offset + len), 4);
 
-        const dataRes = await this.sendCommand(opData, packet, 6000);
+        const dataRes = await this.sendCommand(opData, packet, 8000);
         if (dataRes.status !== 0) {
           throw new Error(
             `${label} chunk at offset ${offset} failed: ${STATUS_NAMES[dataRes.status] || `status ${dataRes.status}`}`
@@ -367,29 +611,26 @@ export class NanoCoreMidi {
         if (onProgress) onProgress(offset, totalSize);
       }
 
-      // 3. COMMIT (flash erase + write + verify can take a moment)
       const commitPayload = new Uint8Array(8);
       const cv = new DataView(commitPayload.buffer);
       cv.setUint32(0, slotSizeWord(slot, totalSize), true);
       cv.setUint32(4, totalCrc, true);
 
-      const commitRes = await this.sendCommand(opCommit, commitPayload, 12000);
+      const commitRes = await this.sendCommand(opCommit, commitPayload, 15000);
       if (commitRes.status !== 0) {
         throw new Error(
           `${label} COMMIT failed: ${STATUS_NAMES[commitRes.status] || `status ${commitRes.status}`}`
         );
       }
     } catch (err) {
-      // Best-effort ABORT so the pedal leaves upload state cleanly
       try {
-        await this.sendCommand(opAbort, new Uint8Array(0), 2000);
+        await this.sendCommand(opAbort, new Uint8Array(0), 2500);
       } catch {
         // ignore abort error
       }
       throw err;
     }
 
-    // 4. RENAME slot
     if (name) {
       if (baseOp === 0x30) {
         await this.renameAmpSlot(slot, name);

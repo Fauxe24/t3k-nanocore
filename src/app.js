@@ -85,9 +85,12 @@ function updateMidiUi() {
   const connected = midi.isConnected;
   const pill = $('midiStatusPill');
   pill.className = connected ? 'pill ok' : 'pill';
-  $('midiStatusText').textContent = connected ? midi.deviceName : 'Disconnected';
-  $('btnConnectMidi').textContent = connected ? 'Disconnect' : 'Connect';
-  $('btnConnectMidi').className = connected ? 'btn' : 'btn primary';
+  $('midiStatusText').textContent = connected
+    ? `${midi.transportLabel} · ${midi.deviceName}`
+    : 'Disconnected';
+  $('btnConnectMidi').classList.toggle('hidden', connected);
+  $('btnConnectBle').classList.toggle('hidden', connected);
+  $('btnDisconnect').classList.toggle('hidden', !connected);
   $('btnRefreshBank').disabled = !connected;
   updateUploadButtonState();
 }
@@ -259,23 +262,35 @@ async function refreshNanoCoreSlots() {
   }
 }
 
-async function handleConnectMidi() {
-  if (midi.isConnected) {
-    midi.disconnect();
-    updateMidiUi();
-    renderSlotBank();
-    return;
-  }
+async function handleConnect(mode) {
   try {
     showNotice('');
-    await midi.connect();
+    if (mode === 'ble') {
+      await midi.connectBle();
+    } else {
+      await midi.connectUsb();
+    }
     updateMidiUi();
     await refreshNanoCoreSlots();
-    showNotice(`Connected to ${midi.deviceName}. Select a model and target slot to upload.`, 'ok');
+    showNotice(
+      `Connected to ${midi.deviceName} via ${midi.transportLabel}. Select a model and target slot to upload.`,
+      'ok'
+    );
   } catch (err) {
-    logLine(`MIDI connect failed: ${err.message}`);
+    if (err?.name === 'NotFoundError') {
+      // User canceled the Bluetooth device picker
+      logLine('Bluetooth picker canceled.');
+      return;
+    }
+    logLine(`${mode.toUpperCase()} connect failed: ${err.message}`);
     showNotice(err.message, 'error');
   }
+}
+
+function handleDisconnect() {
+  midi.disconnect();
+  updateMidiUi();
+  renderSlotBank();
 }
 
 async function handleUploadStaged() {
@@ -661,7 +676,9 @@ async function init() {
   updateT3kUi();
 
   // Header buttons
-  $('btnConnectMidi').addEventListener('click', handleConnectMidi);
+  $('btnConnectMidi').addEventListener('click', () => handleConnect('usb'));
+  $('btnConnectBle').addEventListener('click', () => handleConnect('ble'));
+  $('btnDisconnect').addEventListener('click', handleDisconnect);
   $('btnRefreshBank').addEventListener('click', refreshNanoCoreSlots);
   $('btnSettings').addEventListener('click', openSettingsModal);
   $('btnCloseSettings').addEventListener('click', closeSettingsModal);
