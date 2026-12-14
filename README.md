@@ -1,6 +1,6 @@
 # TONE3000 → NanoCore Loader
 
-A zero-dependency static web app that connects **TONE3000** directly to a **Livtra NanoCore (Firmware 1.2+)** over **WebMIDI SysEx** — designed to be hosted directly on **GitHub Pages** (HTTPS, no build step, no local server required).
+A zero-dependency static web app that connects **TONE3000** directly to a **Livtra NanoCore (Firmware 1.2+)** over **WebMIDI SysEx** 
 
 ## Features
 - **Search & Browse TONE3000** (Search, Trending/Latest/Favorites/Downloads/Created feeds, plus the official **TONE3000 Picker / Select Flow**).
