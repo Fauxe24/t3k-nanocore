@@ -85,8 +85,8 @@ function updateMidiUi() {
   const connected = midi.isConnected;
   const pill = $('midiStatusPill');
   pill.className = connected ? 'pill ok' : 'pill';
-  $('midiStatusText').textContent = connected ? midi.deviceName : 'NanoCore Disconnected';
-  $('btnConnectMidi').textContent = connected ? 'Disconnect' : 'Connect NanoCore';
+  $('midiStatusText').textContent = connected ? midi.deviceName : 'Disconnected';
+  $('btnConnectMidi').textContent = connected ? 'Disconnect' : 'Connect';
   $('btnConnectMidi').className = connected ? 'btn' : 'btn primary';
   $('btnRefreshBank').disabled = !connected;
   updateUploadButtonState();
@@ -97,9 +97,28 @@ function updateT3kUi() {
   const pill = $('t3kStatusPill');
   pill.className = signedIn ? 'pill ok' : (getSavedPublishableKey() ? 'pill warn' : 'pill');
   $('t3kStatusText').textContent = signedIn
-    ? (state.user?.username ? `@${state.user.username}` : 'TONE3000 Connected')
-    : (getSavedPublishableKey() ? 'TONE3000 Signed Out' : 'API Key Needed');
+    ? (state.user?.username ? `@${state.user.username}` : 'Connected')
+    : (getSavedPublishableKey() ? 'Signed Out' : 'API Key Needed');
   $('btnT3kAuth').textContent = signedIn ? 'Account' : 'Sign In';
+
+  const avatar = $('t3kAvatar');
+  const dot = $('t3kStatusDot');
+  if (signedIn && state.user?.avatar_url) {
+    avatar.src = state.user.avatar_url;
+    avatar.classList.remove('hidden');
+    dot.classList.add('hidden');
+  } else {
+    avatar.classList.add('hidden');
+    dot.classList.remove('hidden');
+  }
+}
+
+function setMobilePane(pane) {
+  const showBrowse = pane === 'browse';
+  $('paneBrowse').classList.toggle('mobile-pane-hidden', !showBrowse);
+  $('paneSlots').classList.toggle('mobile-pane-hidden', showBrowse);
+  $('navBrowse').classList.toggle('active', showBrowse);
+  $('navSlots').classList.toggle('active', !showBrowse);
 }
 
 function updateUploadButtonState() {
@@ -125,7 +144,7 @@ function renderSlotBank() {
     row.className = 'slot-row' + (s.slot === targetSlot ? ' target' : '');
     const numStr = String(s.slot + 1).padStart(2, '0');
     const sizeStr = s.valid ? `${(s.size / 1024).toFixed(1)} KB` : 'empty';
-    const activeBadge = s.active ? '<span class="tag amp" style="margin-left:6px;">ACTIVE</span>' : '';
+    const activeBadge = s.active ? '<span class="tag active-led" style="margin-left:6px;">LIVE</span>' : '';
 
     row.innerHTML = `
       <span class="slot-num">${isAmp ? 'A' : 'I'}${numStr}</span>
@@ -199,6 +218,15 @@ function renderStagedPanel() {
   $('stagedInfo').textContent = state.staged.infoText;
   $('slotNameInput').value = state.staged.defaultName.slice(0, 15);
 
+  const thumb = $('stagedThumb');
+  if (state.staged.imageUrl) {
+    thumb.src = state.staged.imageUrl;
+    thumb.classList.remove('hidden');
+  } else {
+    thumb.classList.add('hidden');
+    thumb.removeAttribute('src');
+  }
+
   // Switch bank view to match staged kind
   if (state.bankView !== state.staged.kind) {
     state.bankView = state.staged.kind;
@@ -206,6 +234,7 @@ function renderStagedPanel() {
   }
   syncTargetSlotSelect();
   updateUploadButtonState();
+  panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 // ─── NanoCore Actions ─────────────────────────────────────────────────────────
@@ -313,29 +342,58 @@ function ensureT3kReady() {
 function renderToneGrid(container, tones, preferredKind) {
   container.innerHTML = '';
   if (!tones || tones.length === 0) {
-    container.innerHTML = `<p class="muted" style="grid-column:1/-1;">No tones found. Try another search or use the TONE3000 Picker tab.</p>`;
+    container.innerHTML = `<p class="muted" style="grid-column:1/-1;">No tones found. Try another search or use the T3K Picker tab.</p>`;
     return;
   }
 
   for (const tone of tones) {
-    const card = document.createElement('div');
+    const card = document.createElement('button');
+    card.type = 'button';
     card.className = 'tone-card' + (state.selectedTone?.id === tone.id ? ' selected' : '');
-    const isIr = tone.format === 'ir' || tone.gear === 'ir' || tone.gear === 'cab' && preferredKind === 'ir';
-    const creator = tone.user?.username ? `@${tone.user.username}` : '';
+    const isIr = tone.format === 'ir' || tone.gear === 'ir' || (tone.gear === 'cab' && preferredKind === 'ir');
+    const creatorName = tone.user?.display_name || (tone.user?.username ? `@${tone.user.username}` : 'TONE3000');
+    const avatarUrl = tone.user?.avatar_url || '';
+    const imgUrl = Array.isArray(tone.images) && tone.images.length > 0 ? tone.images[0] : '';
     const count = tone.models_count != null ? `${tone.models_count} models` : '';
+    const dl = tone.downloads_count != null ? `↓ ${tone.downloads_count}` : '';
 
     card.innerHTML = `
-      <div class="tone-title" title="${esc(tone.title)}">${esc(tone.title)}</div>
-      <div class="tone-meta">
-        <span class="tag ${isIr ? 'ir' : 'amp'}">${esc(tone.gear || tone.format || 'tone')}</span>
-        <span>${esc(count)}</span>
+      <div class="tone-thumb-wrap">
+        ${
+          imgUrl
+            ? `<img class="tone-thumb" src="${esc(imgUrl)}" alt="${esc(tone.title)}" loading="lazy" crossorigin="anonymous" />`
+            : `<div class="tone-thumb-placeholder">${isIr ? 'CAB IR' : 'NAM A2'}</div>`
+        }
+        <span class="tone-thumb-badge ${isIr ? 'ir' : 'amp'}">${esc(tone.gear || tone.format || 'tone')}</span>
       </div>
-      <div class="tone-meta">
-        <span>${esc(creator)}</span>
-        <span>${tone.downloads_count != null ? `↓ ${tone.downloads_count}` : ''}</span>
+      <div class="tone-card-body">
+        <div class="tone-title" title="${esc(tone.title)}">${esc(tone.title)}</div>
+        <div class="tone-creator">
+          ${avatarUrl ? `<img class="avatar" src="${esc(avatarUrl)}" alt="" loading="lazy" crossorigin="anonymous" />` : ''}
+          <span>${esc(creatorName)}</span>
+        </div>
+        <div class="tone-stats">
+          <span>${esc(count)}</span>
+          <span>${esc(dl)}</span>
+        </div>
       </div>
     `;
-    card.addEventListener('click', () => openToneDrawer(tone, preferredKind));
+
+    const imgEl = card.querySelector('.tone-thumb');
+    if (imgEl) {
+      imgEl.addEventListener('error', () => {
+        imgEl.replaceWith(Object.assign(document.createElement('div'), {
+          className: 'tone-thumb-placeholder',
+          textContent: isIr ? 'CAB IR' : 'NAM A2',
+        }));
+      });
+    }
+
+    card.addEventListener('click', () => {
+      for (const c of container.querySelectorAll('.tone-card')) c.classList.remove('selected');
+      card.classList.add('selected');
+      openToneDrawer(tone, preferredKind);
+    });
     container.appendChild(card);
   }
 }
@@ -347,6 +405,18 @@ async function openToneDrawer(tone, preferredKind) {
   $('drawerToneTitle').textContent = tone.title || `Tone #${tone.id}`;
   $('drawerToneMeta').textContent = 'Loading models...';
   $('drawerModelList').innerHTML = '';
+
+  const thumb = $('drawerToneThumb');
+  const imgUrl = Array.isArray(tone.images) && tone.images.length > 0 ? tone.images[0] : '';
+  if (imgUrl) {
+    thumb.src = imgUrl;
+    thumb.classList.remove('hidden');
+  } else {
+    thumb.classList.add('hidden');
+    thumb.removeAttribute('src');
+  }
+
+  drawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
   try {
     // Request architecture=2 for NAM tones (so A2 / A2-Lite models are returned),
@@ -416,6 +486,8 @@ async function downloadAndStageModel(tone, model, isWav) {
     .trim()
     .slice(0, 15);
 
+  const imageUrl = Array.isArray(tone.images) && tone.images.length > 0 ? tone.images[0] : '';
+
   if (isWav) {
     const ir = await convertWavToNanoCoreIr(buf, { minimumPhase: state.minPhaseIr });
     state.staged = {
@@ -425,6 +497,7 @@ async function downloadAndStageModel(tone, model, isWav) {
       bytes: ir.bytes,
       infoText: `${ir.taps} taps @ 48 kHz (${ir.bytes.length} bytes${state.minPhaseIr ? ', min-phase' : ''})`,
       ext: '.ir.bin',
+      imageUrl,
     };
     logLine(`Converted IR: ${ir.taps} taps (${ir.bytes.length} bytes).`);
   } else {
@@ -438,6 +511,7 @@ async function downloadAndStageModel(tone, model, isWav) {
       bytes: na2l.bytes,
       infoText: `A2-Lite NA2L · 1,871 weights · 48 kHz · 7,516 B · CRC 0x${na2l.crc.toString(16).padStart(8, '0')}`,
       ext: '.na2l',
+      imageUrl,
     };
     logLine(`Encoded NA2L (7,516 bytes, CRC 0x${na2l.crc.toString(16).padStart(8, '0')}).`);
   }
@@ -704,11 +778,15 @@ async function init() {
     URL.revokeObjectURL(url);
   });
 
+  // Mobile bottom nav
+  $('navBrowse').addEventListener('click', () => setMobilePane('browse'));
+  $('navSlots').addEventListener('click', () => setMobilePane('slots'));
+
   // Log drawer toggle
   $('logToggle').addEventListener('click', () => {
     const body = $('logBody');
     const collapsed = body.classList.toggle('collapsed');
-    $('logToggleIcon').textContent = collapsed ? '▲ Show' : '▼ Hide';
+    $('logToggleIcon').textContent = collapsed ? '▲' : '▼';
   });
 
   // Handle OAuth callback on load
