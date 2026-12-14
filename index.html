@@ -15,11 +15,13 @@
     </div>
 
     <div class="header-actions">
-      <span id="midiStatusPill" class="pill" title="NanoCore USB MIDI status">
+      <span id="midiStatusPill" class="pill" title="NanoCore connection status">
         <span class="dot"></span>
         <span id="midiStatusText" class="pill-text-desktop">Disconnected</span>
       </span>
-      <button id="btnConnectMidi" class="btn primary">Connect</button>
+      <button id="btnConnectMidi" class="btn primary" title="Connect via USB-C MIDI">USB</button>
+      <button id="btnConnectBle" class="btn" title="Connect wirelessly via Bluetooth BLE-MIDI">BT</button>
+      <button id="btnDisconnect" class="btn hidden" title="Disconnect NanoCore">Disconnect</button>
 
       <span id="t3kStatusPill" class="pill" title="TONE3000 account status">
         <img id="t3kAvatar" class="avatar hidden" alt="" crossorigin="anonymous" />
@@ -176,7 +178,7 @@
       </div>
       <div class="card-body">
         <p class="muted" style="margin:0 0 12px; font-size:12px;">
-          Tap any slot to set it as your upload target. Connect NanoCore via USB-C (close ToneCommand first).
+          Tap any slot to set it as your upload target. Connect NanoCore via <strong>USB</strong> or <strong>BT</strong> (close ToneCommand first).
         </p>
         <div id="slotList" class="slot-list"></div>
       </div>
