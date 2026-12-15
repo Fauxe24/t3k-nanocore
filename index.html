@@ -4,41 +4,48 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#000000" />
-  <title>TONE3000 × NanoCore</title>
+  <title>t3k × NanoCore</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <span class="brand-wordmark">TONE3000</span>
-      <span class="brand-sub">NANOCORE 1.2</span>
-    </div>
-
+    <div class="brand-wordmark">t3k<span class="x-mark">×</span>NanoCore</div>
     <div class="header-actions">
-      <span id="midiStatusPill" class="pill" title="NanoCore connection status">
-        <span class="dot"></span>
-        <span id="midiStatusText" class="pill-text-desktop">Disconnected</span>
-      </span>
-      <button id="btnConnectMidi" class="btn primary" title="Connect via USB-C MIDI">USB</button>
-      <button id="btnConnectBle" class="btn" title="Connect wirelessly via Bluetooth BLE-MIDI">BT</button>
-      <button id="btnDisconnect" class="btn hidden" title="Disconnect NanoCore">Disconnect</button>
-
-      <span id="t3kStatusPill" class="pill" title="TONE3000 account status">
+      <span id="t3kStatusPill" class="pill" title="TONE3000 account">
         <img id="t3kAvatar" class="avatar hidden" alt="" crossorigin="anonymous" />
         <span id="t3kStatusDot" class="dot"></span>
         <span id="t3kStatusText" class="pill-text-desktop">Signed Out</span>
       </span>
-      <button id="btnT3kAuth" class="btn">Sign In</button>
-      <button id="btnSettings" class="btn ghost icon-only" title="API Key &amp; Settings" aria-label="Settings">⚙</button>
+      <button id="btnT3kAuth" class="btn sm primary">Sign In</button>
+      <button id="btnSettings" class="btn sm ghost icon-only" title="Settings" aria-label="Settings">⚙</button>
     </div>
   </header>
 
+  <!-- Prominent Pedal Connection Bar -->
+  <div class="connect-bar-wrap">
+    <div id="connectBar" class="connect-bar">
+      <div class="connect-bar-left">
+        <span id="connectLed" class="status-led"></span>
+        <div style="min-width:0;">
+          <div id="connectTitle" class="connect-title">Connect Your NanoCore</div>
+          <div id="connectSub" class="connect-sub">Choose USB-C or Bluetooth to sync slots &amp; upload tones</div>
+        </div>
+      </div>
+      <div class="connect-bar-actions">
+        <button id="btnConnectUsb" class="btn primary">Connect USB</button>
+        <button id="btnConnectBle" class="btn">Connect Bluetooth</button>
+        <button id="btnReconnectQuick" class="btn accent hidden">Reconnect</button>
+        <button id="btnDisconnect" class="btn ghost hidden">Disconnect</button>
+      </div>
+    </div>
+  </div>
+
   <main class="layout">
-    <!-- Left / Primary Pane: TONE3000 Browser & Local Drop -->
+    <!-- Primary Pane: TONE3000 Catalog -->
     <section id="paneBrowse" class="card">
       <div class="tabs">
-        <button class="tab active" data-tab="search">Search</button>
-        <button class="tab" data-tab="feeds">Feeds &amp; Library</button>
+        <button class="tab active" data-tab="feeds">Feeds &amp; Library</button>
+        <button class="tab" data-tab="search">Search</button>
         <button class="tab" data-tab="select">T3K Picker</button>
         <button class="tab" data-tab="local">Local Files</button>
       </div>
@@ -46,15 +53,62 @@
       <div class="card-body">
         <div id="globalNotice" class="notice hidden"></div>
 
-        <!-- Tab 1: Search -->
-        <div id="tab-search">
+        <!-- Tab 1 (Default): Feeds & Library -->
+        <div id="tab-feeds">
+          <div id="feedsSigninHero" class="signin-hero hidden">
+            <h2>Browse TONE3000 Captures &amp; IRs</h2>
+            <p>Sign in with your TONE3000 account to browse Trending amps, pedals, and cabinet IRs and load them straight into your NanoCore slots.</p>
+            <button id="btnHeroSignIn" class="btn primary">Sign In with TONE3000</button>
+          </div>
+
+          <div id="feedsContent">
+            <div class="toolbar">
+              <select id="feedSelect" class="select" aria-label="Feed">
+                <option value="trending" selected>Trending</option>
+                <option value="latest">Latest</option>
+                <option value="favorited">My Favorites</option>
+                <option value="downloaded">My Downloads</option>
+                <option value="created">My Created</option>
+              </select>
+              <select id="feedType" class="select" aria-label="Format">
+                <option value="all">All Types</option>
+                <option value="amp">A2-Lite NAM (AMP)</option>
+                <option value="ir">Cabinet IR</option>
+              </select>
+              <select id="feedGear" class="select" aria-label="Gear">
+                <option value="">All Gear</option>
+                <option value="amp">Amp Head</option>
+                <option value="amp-cab">Amp + Cab</option>
+                <option value="pedal">Pedal</option>
+                <option value="cab">Cabinet</option>
+              </select>
+              <select id="feedSort" class="select" aria-label="Sort">
+                <option value="default">Sort: Default</option>
+                <option value="downloads">Sort: Most Downloaded</option>
+                <option value="favorites">Sort: Most Favorited</option>
+                <option value="newest">Sort: Newest</option>
+                <option value="title">Sort: Title (A–Z)</option>
+              </select>
+              <input id="feedFilterInput" class="input" type="search" placeholder="Filter loaded tones..." />
+            </div>
+
+            <div id="feedResults" class="tone-grid"></div>
+            <div id="feedLoadMoreWrap" class="load-more-wrap hidden">
+              <button id="btnFeedLoadMore" class="btn">Load More Tones</button>
+              <span id="feedCountLabel" class="muted mono" style="font-size:11px;"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Search -->
+        <div id="tab-search" class="hidden">
           <div class="toolbar">
             <input id="searchQuery" class="input" type="search" placeholder="Search amps, pedals, cabs (e.g. JCM800, Twin, V30)..." />
-            <select id="searchKind" class="select">
+            <select id="searchKind" class="select" aria-label="Format">
               <option value="amp">A2-Lite NAM (AMP)</option>
               <option value="ir">Cabinet IR (IR)</option>
             </select>
-            <select id="searchGear" class="select">
+            <select id="searchGear" class="select" aria-label="Gear">
               <option value="">All Gear</option>
               <option value="amp">Amp Head</option>
               <option value="amp-cab">Amp + Cab</option>
@@ -62,43 +116,27 @@
               <option value="cab">Cabinet</option>
               <option value="full-rig">Full Rig</option>
             </select>
+            <select id="searchSort" class="select" aria-label="Sort">
+              <option value="best-match">Sort: Best Match</option>
+              <option value="trending">Sort: Trending</option>
+              <option value="downloads-all-time">Sort: Most Downloaded</option>
+              <option value="newest">Sort: Newest</option>
+              <option value="oldest">Sort: Oldest</option>
+            </select>
             <button id="btnSearch" class="btn primary">Search</button>
           </div>
           <div id="searchResults" class="tone-grid"></div>
-          <div id="searchPager" class="toolbar hidden" style="margin-top:14px; flex-direction:row; justify-content:space-between; align-items:center;">
-            <button id="btnPrevPage" class="btn sm" style="width:auto;">← Prev</button>
-            <span id="pageLabel" class="muted mono" style="font-size:12px;">Page 1</span>
-            <button id="btnNextPage" class="btn sm" style="width:auto;">Next →</button>
+          <div id="searchLoadMoreWrap" class="load-more-wrap hidden">
+            <button id="btnSearchLoadMore" class="btn">Load More Results</button>
+            <span id="searchCountLabel" class="muted mono" style="font-size:11px;"></span>
           </div>
         </div>
 
-        <!-- Tab 2: Feeds & Library -->
-        <div id="tab-feeds" class="hidden">
-          <div class="toolbar">
-            <select id="feedSelect" class="select">
-              <option value="trending">Trending</option>
-              <option value="latest">Latest</option>
-              <option value="favorited">My Favorites</option>
-              <option value="downloaded">My Downloads</option>
-              <option value="created">My Created</option>
-            </select>
-            <select id="feedGear" class="select">
-              <option value="">All Gear</option>
-              <option value="amp">Amp Head</option>
-              <option value="amp-cab">Amp + Cab</option>
-              <option value="pedal">Pedal</option>
-              <option value="cab">Cabinet</option>
-            </select>
-            <button id="btnLoadFeed" class="btn primary">Load Feed</button>
-          </div>
-          <div id="feedResults" class="tone-grid"></div>
-        </div>
-
-        <!-- Tab 3: Official TONE3000 Select Flow -->
+        <!-- Tab 3: TONE3000 Picker -->
         <div id="tab-select" class="hidden">
-          <div class="notice info">
+          <div class="notice">
             <span>
-              <strong>TONE3000 Picker</strong> opens the official TONE3000 catalog with audio previews and brings your selected tone straight back here. Works on the free API tier with no search rate limits.
+              <strong>T3K Picker</strong> opens the full TONE3000 catalog with audio previews and brings your chosen tone right back here to upload.
             </span>
           </div>
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
@@ -111,63 +149,15 @@
         <div id="tab-local" class="hidden">
           <div id="dropzone" class="dropzone">
             <p style="margin:0 0 6px; font-weight:700;">Drop a <span class="mono">.nam</span> (A2 / A2-Lite), <span class="mono">.na2l</span>, or <span class="mono">.wav</span> IR file</p>
-            <p class="muted" style="margin:0 0 14px; font-size:12px;">Converted locally in your browser — no upload to any server</p>
+            <p class="muted" style="margin:0 0 14px; font-size:12px;">Converted locally in your browser — ready to upload to any slot</p>
             <input id="localFileInput" type="file" accept=".nam,.na2l,.wav" class="hidden" />
             <button id="btnBrowseFile" class="btn sm primary" type="button">Choose File</button>
-          </div>
-        </div>
-
-        <!-- Selected Tone -> Model List -->
-        <div id="modelDrawer" class="model-drawer hidden">
-          <div class="drawer-head">
-            <img id="drawerToneThumb" class="drawer-thumb hidden" alt="" crossorigin="anonymous" />
-            <div style="min-width:0; flex:1;">
-              <div id="drawerToneTitle" style="font-weight:700; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Tone Name</div>
-              <div id="drawerToneMeta" class="muted mono" style="font-size:11px;"></div>
-            </div>
-            <button id="btnCloseDrawer" class="btn sm ghost" aria-label="Close">✕</button>
-          </div>
-          <div id="drawerModelList" class="model-list"></div>
-        </div>
-
-        <!-- Staged Asset -> Slot Selector & Upload -->
-        <div id="uploadPanel" class="upload-panel hidden">
-          <div class="staged-head">
-            <img id="stagedThumb" class="drawer-thumb hidden" alt="" crossorigin="anonymous" />
-            <div style="min-width:0; flex:1;">
-              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <span id="stagedKindBadge" class="tag amp">AMP / NA2L</span>
-                <strong id="stagedTitle" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Model Name</strong>
-              </div>
-              <div id="stagedInfo" class="mono muted" style="font-size:11px; margin-top:4px;">7,516 bytes</div>
-            </div>
-          </div>
-
-          <div class="upload-row">
-            <div class="field" style="min-width:170px;">
-              <label for="targetSlotSelect">Target NanoCore Slot</label>
-              <select id="targetSlotSelect" class="select"></select>
-            </div>
-            <div class="field" style="flex:1; min-width:160px;">
-              <label for="slotNameInput">Slot Name (max 15 chars)</label>
-              <input id="slotNameInput" class="input" type="text" maxlength="15" placeholder="e.g. JCM800 Lead" />
-            </div>
-            <button id="btnDownloadBin" class="btn" title="Save converted binary locally">Save File</button>
-            <button id="btnUploadSlot" class="btn primary">Upload to NanoCore</button>
-          </div>
-
-          <div id="uploadProgressWrap" class="hidden">
-            <div style="display:flex; justify-content:space-between; font-size:11.5px; margin-bottom:5px;" class="mono">
-              <span id="uploadProgressLabel">Uploading...</span>
-              <span id="uploadProgressPct">0%</span>
-            </div>
-            <div class="progress-track"><div id="uploadProgressFill" class="progress-fill"></div></div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Right / Secondary Pane: Live NanoCore AMP & IR Slot Bank -->
+    <!-- Secondary Pane: Live NanoCore AMP & IR Slot Bank -->
     <aside id="paneSlots" class="card mobile-pane-hidden">
       <div class="card-header">
         <div style="display:flex; gap:6px;">
@@ -178,7 +168,7 @@
       </div>
       <div class="card-body">
         <p class="muted" style="margin:0 0 12px; font-size:12px;">
-          Tap any slot to set it as your upload target. Connect NanoCore via <strong>USB</strong> or <strong>BT</strong> (close ToneCommand first).
+          Tap any slot to set it as your default upload target, or tap <strong>✎</strong> to rename it on your pedal.
         </p>
         <div id="slotList" class="slot-list"></div>
       </div>
@@ -191,7 +181,72 @@
     <button id="navSlots" class="mobile-nav-btn" type="button">NanoCore Slots</button>
   </nav>
 
-  <!-- Settings Modal -->
+  <!-- Guided Tone & Upload Modal Sheet (Zero Scroll Hunting!) -->
+  <div id="toneSheetBackdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="sheetToneTitle">
+      <div class="sheet-header">
+        <img id="sheetThumb" class="sheet-thumb hidden" alt="" crossorigin="anonymous" />
+        <div style="min-width:0; flex:1;">
+          <div id="sheetToneTitle" style="font-weight:700; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Tone Name</div>
+          <div id="sheetToneMeta" class="muted mono" style="font-size:11px; margin-top:2px;"></div>
+        </div>
+        <button id="btnCloseSheet" class="btn sm ghost" aria-label="Close">✕</button>
+      </div>
+
+      <div id="sheetError" class="notice error hidden" style="margin:0;"></div>
+      <div id="sheetSuccess" class="notice ok hidden" style="margin:0;"></div>
+
+      <!-- Step 1: Choose Model (hidden for single local file) -->
+      <div id="sheetStep1" class="step-block active-step">
+        <div class="step-label"><span class="step-num">1</span> Select a Model</div>
+        <div id="sheetModelList" class="model-list"></div>
+      </div>
+
+      <!-- Step 2: Target Slot & Name -->
+      <div id="sheetStep2" class="step-block hidden">
+        <div class="step-label">
+          <span class="step-num">2</span> Choose NanoCore Slot
+          <span id="sheetKindBadge" class="tag amp" style="margin-left:auto;">AMP / NA2L</span>
+        </div>
+        <div id="sheetStagedMeta" class="mono muted" style="font-size:11px;"></div>
+
+        <div class="sheet-fields">
+          <div class="field">
+            <label for="targetSlotSelect">Target Slot</label>
+            <select id="targetSlotSelect" class="select"></select>
+          </div>
+          <div class="field">
+            <label for="slotNameInput">Slot Name (max 15 chars)</label>
+            <input id="slotNameInput" class="input" type="text" maxlength="15" placeholder="e.g. JCM800 Lead" />
+          </div>
+        </div>
+
+        <!-- Inline Connect Prompt if NanoCore is not connected -->
+        <div id="sheetConnectHint" class="notice hidden" style="margin:4px 0 0; flex-wrap:wrap;">
+          <span>Connect your NanoCore to upload:</span>
+          <div style="display:flex; gap:6px;">
+            <button id="btnSheetUsb" class="btn sm primary" type="button">USB</button>
+            <button id="btnSheetBle" class="btn sm" type="button">Bluetooth</button>
+          </div>
+        </div>
+
+        <div id="uploadProgressWrap" class="hidden">
+          <div style="display:flex; justify-content:space-between; font-size:11.5px; margin-bottom:5px;" class="mono">
+            <span id="uploadProgressLabel">Uploading...</span>
+            <span id="uploadProgressPct">0%</span>
+          </div>
+          <div class="progress-track"><div id="uploadProgressFill" class="progress-fill"></div></div>
+        </div>
+
+        <div class="sheet-actions">
+          <button id="btnDownloadBin" class="btn sm ghost" type="button">Save File</button>
+          <button id="btnUploadSlot" class="btn primary" type="button">Upload to NanoCore</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clean User-Facing Settings Modal -->
   <div id="settingsModal" class="modal-backdrop hidden">
     <div class="modal">
       <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -199,33 +254,31 @@
         <button id="btnCloseSettings" class="btn sm ghost">✕</button>
       </div>
 
-      <div class="field">
-        <label for="pubKeyInput">TONE3000 Publishable Key (t3k_pub_...)</label>
-        <input id="pubKeyInput" class="input mono" type="text" placeholder="t3k_pub_..." />
-      </div>
-
-      <div class="notice info" style="margin:0; font-size:12px; flex-direction:column; align-items:flex-start; gap:6px;">
-        <strong>TONE3000 OAuth Redirect URI:</strong>
-        <span>Register this exact URL under <a href="https://www.tone3000.com" target="_blank" style="color:#ffff00;">tone3000.com</a> → <strong>Settings → API Keys</strong>:</span>
-        <div style="display:flex; align-items:center; gap:6px; width:100%;">
-          <code id="redirectUriDisplay" class="code-inline" style="flex:1; overflow:hidden; text-overflow:ellipsis;">http://localhost:3001</code>
-          <button id="btnCopyRedirectUri" class="btn sm" type="button">Copy</button>
-        </div>
-      </div>
-
-      <label style="display:flex; align-items:center; gap:10px; font-size:13px; cursor:pointer;">
-        <input id="chkMinPhase" type="checkbox" checked />
-        <span>Convert Cabinet IRs to minimum-phase (recommended for 1,024-tap NanoCore window)</span>
+      <label style="display:flex; align-items:flex-start; gap:10px; font-size:13.5px; cursor:pointer;">
+        <input id="chkMinPhase" type="checkbox" checked style="margin-top:3px;" />
+        <span>
+          <strong>Minimum-Phase Cabinet IRs</strong><br />
+          <span class="muted" style="font-size:12px;">Recommended for the NanoCore's 1,024-tap IR window — removes leading silence and preserves low-end punch.</span>
+        </span>
       </label>
 
-      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
-        <button id="btnSignOut" class="btn">Sign Out</button>
-        <button id="btnSaveSettings" class="btn primary">Save</button>
+      <div class="field">
+        <label for="prefTransportSelect">Preferred Pedal Connection</label>
+        <select id="prefTransportSelect" class="select">
+          <option value="">Remember last used</option>
+          <option value="usb">USB-C (auto-connect on load)</option>
+          <option value="ble">Bluetooth (auto-reconnect / prompt)</option>
+        </select>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; padding-top:8px; border-top:1px solid var(--border);">
+        <button id="btnSignOut" class="btn sm ghost">Sign Out of TONE3000</button>
+        <button id="btnSaveSettings" class="btn primary">Done</button>
       </div>
     </div>
   </div>
 
-  <!-- Bottom Collapsible MIDI Log -->
+  <!-- Bottom Collapsible Activity Log -->
   <div class="log-drawer">
     <div id="logToggle" class="log-bar">
       <span><strong>LOG</strong> · <span id="logLatest">Ready.</span></span>
