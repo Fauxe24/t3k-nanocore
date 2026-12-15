@@ -20,7 +20,7 @@ export const AMP_SLOT_COUNT = 30;
 export const IR_SLOT_COUNT = 30;
 
 const CHUNK_SIZE_USB = 200;
-const CHUNK_SIZE_BLE = 128;
+const CHUNK_SIZE_BLE = 96;
 const DEFAULT_TIMEOUT_USB_MS = 4000;
 const DEFAULT_TIMEOUT_BLE_MS = 8000;
 
@@ -425,11 +425,51 @@ export class NanoCoreMidi {
     const payload = inner.subarray(8, Math.min(8 + len, inner.length));
 
     const req = this.pending.get(seq);
-    if (req) {
+    if (!req) return;
+
+    // Over Bluetooth, NanoCore wraps successful (status=0) replies in 64-byte
+    // fragments using status 0x10 (more chunks) and 0x11 (final chunk), each
+    // prefixed with [uint16_le totalLen, uint16_le offset, ...chunkData].
+    if (status === 0x10 || status === 0x11) {
+      if (payload.length < 4) {
+        clearTimeout(req.timer);
+        this.pending.delete(seq);
+        req.resolve({ seq, opcode, status: 0, payload: new Uint8Array(0) });
+        return;
+      }
+      const pv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+      const totalLen = pv.getUint16(0, true);
+      const offset = pv.getUint16(2, true);
+      const chunk = payload.subarray(4);
+
+      if (!req.fragBuf || req.fragBuf.length !== totalLen) {
+        req.fragBuf = new Uint8Array(totalLen);
+      }
+      if (chunk.length > 0 && offset < totalLen) {
+        const copyLen = Math.min(chunk.length, totalLen - offset);
+        req.fragBuf.set(chunk.subarray(0, copyLen), offset);
+      }
+
+      if (status === 0x10) {
+        // More fragments coming for this same seq — extend timeout and wait
+        clearTimeout(req.timer);
+        req.timer = setTimeout(() => {
+          this.pending.delete(seq);
+          req.reject(new Error(`Timeout waiting for BLE reply fragment (opcode 0x${opcode.toString(16)})`));
+        }, req.timeoutMs);
+        return;
+      }
+
+      // status === 0x11: final fragment -> deliver as normal status 0 reply
       clearTimeout(req.timer);
       this.pending.delete(seq);
-      req.resolve({ seq, opcode, status, payload });
+      req.resolve({ seq, opcode, status: 0, payload: req.fragBuf });
+      return;
     }
+
+    clearTimeout(req.timer);
+    this.pending.delete(seq);
+    req.resolve({ seq, opcode, status, payload });
   }
 
   // ─── Outgoing Transport Write ─────────────────────────────────────────────
@@ -449,7 +489,7 @@ export class NanoCoreMidi {
           if (!this.isConnected) throw new Error('Bluetooth disconnected');
           if (useWithoutResponse) {
             await char.writeValueWithoutResponse(pkt);
-            await sleep(8); // Gentle pacing for UART5 bridge
+            await sleep(10); // Gentle pacing for NanoCore UART5 bridge
           } else {
             await char.writeValue(pkt);
           }
@@ -497,7 +537,7 @@ export class NanoCoreMidi {
         this.pending.delete(seq);
         reject(new Error(`Timeout waiting for reply to opcode 0x${opcode.toString(16)}`));
       }, effectiveTimeout);
-      this.pending.set(seq, { resolve, reject, timer, opcode });
+      this.pending.set(seq, { resolve, reject, timer, opcode, timeoutMs: effectiveTimeout, fragBuf: null });
       this._sendRawSysex(frame).catch((err) => {
         clearTimeout(timer);
         this.pending.delete(seq);
@@ -601,7 +641,19 @@ export class NanoCoreMidi {
         new DataView(packet.buffer).setUint32(0, slotSizeWord(slot, offset), true);
         packet.set(bytes.subarray(offset, offset + len), 4);
 
-        const dataRes = await this.sendCommand(opData, packet, 8000);
+        let dataRes;
+        try {
+          dataRes = await this.sendCommand(opData, packet, 8000);
+        } catch (err) {
+          // Over BLE, if a single packet dropped before the NanoCore saw F7,
+          // the device's receive offset did not advance, so 1 retry is safe.
+          if (this.transport === 'ble' && /Timeout/i.test(err.message)) {
+            this.onLog(`BLE chunk timeout at offset ${offset}, retrying once...`);
+            dataRes = await this.sendCommand(opData, packet, 8000);
+          } else {
+            throw err;
+          }
+        }
         if (dataRes.status !== 0) {
           throw new Error(
             `${label} chunk at offset ${offset} failed: ${STATUS_NAMES[dataRes.status] || `status ${dataRes.status}`}`
