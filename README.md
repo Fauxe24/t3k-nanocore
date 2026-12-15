@@ -1,5 +1,8 @@
 # TONE3000 × NanoCore
 
+Check it out here:
+https://fauxe24.github.io/t3k-nanocore/
+
 Browse, convert, and load **TONE3000** Neural Amp Modeler (**A2-Lite**) captures and **Cabinet IRs** directly onto your **Livtra NanoCore** (Firmware 1.2+) from your browser—over **USB-C** or **Bluetooth**.
 
 ## Features
