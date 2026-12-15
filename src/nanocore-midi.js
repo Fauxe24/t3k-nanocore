@@ -335,6 +335,42 @@ export class NanoCoreMidi {
     return device.name || 'NanoCore BLE';
   }
 
+  /**
+   * Attempt silent Bluetooth reconnect to a previously granted NanoCore device
+   * (supported in Chrome when getDevices() is available). Returns device name or null.
+   */
+  async tryAutoReconnectBle() {
+    if (!navigator.bluetooth || typeof navigator.bluetooth.getDevices !== 'function') {
+      return null;
+    }
+    try {
+      const devices = await navigator.bluetooth.getDevices();
+      const target = devices.find((d) => /nanocore|livtra/i.test(d.name || '')) || devices[0];
+      if (!target) return null;
+
+      this.disconnect();
+      this.bleDevice = target;
+      target.addEventListener('gattserverdisconnected', this._boundOnBleDisconnect);
+
+      const server = await target.gatt.connect();
+      this.bleServer = server;
+      const service = await server.getPrimaryService(BLE_MIDI_SERVICE);
+      const characteristic = await service.getCharacteristic(BLE_MIDI_CHAR);
+      this.bleChar = characteristic;
+      this.bleSysexBuf = [];
+      this.bleInSysex = false;
+      this.transport = 'ble';
+
+      characteristic.addEventListener('characteristicvaluechanged', this._boundOnBleNotify);
+      await characteristic.startNotifications();
+      this.onLog(`Auto-reconnected via Bluetooth BLE-MIDI: ${target.name || 'NanoCore'}`);
+      return target.name || 'NanoCore BLE';
+    } catch {
+      this.disconnect();
+      return null;
+    }
+  }
+
   disconnect() {
     if (this.input) {
       this.input.removeEventListener('midimessage', this._boundOnUsbMessage);
